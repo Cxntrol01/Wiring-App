@@ -1,0 +1,137 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Wiring Bench UK</title><link rel="manifest" href="manifest.json"><meta name="theme-color" content="#14171c"><link rel="icon" href="icon-192.png"><style>
+:root{--bg:#e9e6de;--fg:#1c1d20;--pn:#fff;--bd:#cfcabd;--mut:#6b675e;--gr:#b9b4a6;--bo:#f6f4ee;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1013;--fg:#eef0f3;--pn:#1b1e23;--bd:#323740;--mut:#8f96a3;--gr:#3a404a;--bo:#14171c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1013;--fg:#eef0f3;--pn:#1b1e23;--bd:#323740;--mut:#8f96a3;--gr:#3a404a;--bo:#14171c;color-scheme:dark}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+#app{height:100%;display:flex;flex-direction:column;gap:6px;padding:6px;box-sizing:border-box}
+.row{display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none;flex:none}
+select,.b{font:inherit;color:var(--fg);background:var(--pn);border:1px solid var(--bd);border-radius:999px;padding:7px 13px;white-space:nowrap;flex:none}
+select{flex:1;min-width:0}
+.b.on{background:#e79a3b;color:#fff;border-color:#e79a3b}
+.c{width:32px;height:32px;border-radius:50%;border:3px solid var(--bd);padding:0;flex:none}.c.on{border-color:var(--fg)}
+#note{font-size:12.5px;color:var(--mut);min-height:30px;flex:none}
+#sv{flex:1;min-height:0;width:100%;touch-action:none;background:var(--bo);border:1px solid var(--bd);border-radius:14px}
+#sv text{fill:var(--fg);font:9px system-ui,sans-serif;pointer-events:none}
+.flow{animation:fl .6s linear infinite}@keyframes fl{to{stroke-dashoffset:-12}}
+#res{max-height:18%;overflow:auto;font-size:13px;line-height:1.5;flex:none}
+</style></head><body><div id="app">
+<div class="row"><select id="ch"></select><button class="b" id="un">Undo</button><button class="b" id="sa">Save</button><button class="b" id="lo">Load</button><button class="b" id="rst">Clear</button><button class="b" id="zi">＋</button><button class="b" id="zo">－</button><button class="b" id="hm">Home</button></div>
+<div id="note"></div>
+<svg id="sv" viewBox="0 0 400 640"></svg>
+<div class="row" id="cols"><button class="b on" id="tw">Wire</button><button class="b" id="td">Delete</button><button class="b" id="tm">Meter</button></div>
+<div class="row"><button class="b" data-a="lamp">+ Light</button><button class="b" data-a="sw1">+ 1-way</button><button class="b" data-a="sw2">+ 2-way</button><button class="b" data-a="sw3">+ Intermediate</button><button class="b" data-a="sock">+ Socket</button><button class="b" data-a="jb">+ Connector</button><button class="b" data-a="rose">+ Rose</button><button class="b" data-a="rsock">+ Ring socket</button><button class="b" data-a="fan">+ Fan</button><button class="b" data-a="heat">+ Heater</button></div>
+<div class="row"><span style="color:var(--mut)">Cable mm²</span><span id="szs" style="display:contents"></span><button class="b" id="in">MCB 16 A</button></div><div class="row"><button class="b" id="chk" style="background:#2e9e44;color:#fff;border-color:#2e9e44;flex:1">Check my work</button><button class="b" id="sol">Solution</button></div>
+<div id="res"></div></div>
+<script>
+const $=s=>document.querySelector(s),sv=$('#sv'),G=10,sn=v=>Math.round(v/G)*G;
+const DEF={lamp:{n:'Light',t:{L:-20,N:0,E:20}},sw1:{n:'1-way switch',t:{C:-20,'1':20}},sw2:{n:'2-way switch',t:{C:-20,'1':0,'2':20}},sw3:{n:'Intermediate',t:{P1:-30,P2:-10,Q1:10,Q2:30}},sock:{n:'13A socket',t:{L:-20,N:0,E:20}},jb:{n:'Connector block',t:{J1:-30,J2:-10,J3:10,J4:30}},rose:{n:'Ceiling rose',t:{L:-50,L2:-30,N:-10,N2:10,E:30,S:50}},rsock:{n:'Ring socket',t:{L:-50,L2:-30,N:-10,N2:10,E:30,E2:50}},fan:{n:'Extractor fan',t:{L:-20,N:0,E:20}},heat:{n:'Immersion heater',t:{L:-20,N:0,E:20}}};
+const ROLE=k=>k[0]=='N'?'neutral':k[0]=='E'?'earth':k[0]=='J'?'any':'live';
+const LB={C:'COM','1':'L1','2':'L2',P1:'L1',P2:'L2',Q1:'L1',Q2:'L2',J1:'1',J2:'2',J3:'3',J4:'4',L2:'L',N2:'N',E2:'E',S:'SL'};
+const COL={brown:'#7b4a2a',blue:'#1f6fd1',gy:'#2e9e44',grey:'#8d8d8d',black:'#222'};
+const RAT={1:15,1.5:19.5,2.5:27,4:36,6:46};const OK={live:['brown','black','grey'],neutral:['blue'],earth:['gy']};
+const NEED={live:'brown (black/grey for strappers)',neutral:'blue',earth:'green/yellow'};
+let comps=[],wires=[],tool='wire',col='brown',pend=null,pendPts=[],curs=null,mcb=true,tripped=false,nid=1,mode=0,drag=null,note='',who='',IN=16,sz=2.5,iso={},hl=new Set();
+const iS=c=>c.type=='sock'||c.type=='rsock';const WT={lamp:10,fan:25,heat:3000};
+function add(t,x,y){comps.push({id:'c'+nid++,type:t,x:x??sn(vb.x+vb.w/2+((nid*37)%60)-30),y:y??Math.max(170,sn(vb.y+vb.h/2+((nid*29)%60)-30)),sw:0,plug:false})}
+const CH=[
+{n:'Custom – build your own',d:'Add parts, route cables on the grid, tap switches/sockets to use them, then Check.',s(){},t(){return null}},
+{n:'1. One-way lighting',d:'Live → switch COM, L1 → light L. Neutral and earth straight to the light.',s(){add('lamp',110,320);add('sw1',290,320)},t(){const a=S([0]),b=S([1]);return a[0]===false&&b[0]===true?null:'Light should be off with the switch off and on when it is on.'}},
+{n:'2. Two-way (staircase)',d:'Live to one COM, strappers L1↔L1 and L2↔L2, other COM to the light.',s(){add('sw2',100,230);add('sw2',300,230);add('lamp',200,430)},t(){const f=(a,b)=>S([a,b])[0];return f(0,0)!==f(1,0)&&f(0,0)!==f(0,1)&&f(1,1)!==f(1,0)&&f(1,1)!==f(0,1)?null:'Each switch should toggle the light whatever the other is set to. Check the strappers.'}},
+{n:'3. Socket outlet',d:'Wire L, N and E to the socket, then tap it to plug in a 3 kW kettle.',s(){add('sock',200,320)},t(){return S([],1)[0]?null:'The plugged-in kettle is not getting power – check L, N and E.'}},
+{n:'4. Two lights, one switch',d:'One switch feeding two lights in parallel; each light needs its own L, N and E.',s(){add('sw1',200,230);add('lamp',110,410);add('lamp',290,410)},t(){const a=S([0]),b=S([1]);return !a[0]&&!a[1]&&b[0]&&b[1]?null:'Both lights should come on together with the switch, and be off otherwise.'}},
+{n:'5. Intermediate (3 switches)',d:'Two 2-way switches with an intermediate between their strappers. Any switch toggles the light.',s(){add('sw2',80,220);add('sw3',200,340);add('sw2',320,220);add('lamp',200,500)},t(){for(let m=0;m<8;m++){const s=[m&1,m>>1&1,m>>2&1],v=S(s)[0];for(let i=0;i<3;i++){const u=s.slice();u[i]^=1;if(S(u)[0]===v)return 'Flipping any single switch should toggle the light. The intermediate sits in the strapper pair.'}}return null}},
+{n:'6. Two sockets & overload',d:'Wire both sockets. Plug a kettle (3 kW) in each: 26 A on a 16 A circuit will trip the MCB.',s(){add('sock',110,330);add('sock',290,330)},t(){return S([],1).every(Boolean)?null:'Both sockets must be powered.'}},
+{n:'7. Ceiling rose & switch',d:'Supply L, N, E to the rose. Rose L2 → switch COM, switch L1 → rose SL, SL → light L, rose N2 → light N, rose E → light E.',s(){add('rose',200,230);add('sw1',90,370);add('lamp',300,410)},t(){const a=S([0]),b=S([1]);return a[0]===false&&b[0]===true?null:'The light should only be on when the switch is on. The switched live returns to SL on the rose.'}},
+{n:'8. Ring final (3 sockets)',d:'Out and back: supply L → socket 1 L, socket 1 L2 → socket 2 L … last L2 → back to supply L. Same for N and E.',s(){add('rsock',70,330);add('rsock',200,330);add('rsock',330,330)},t(){for(let i=0;i<wires.length;i++){const r=wires.splice(i,1)[0],o=S([],1).every(Boolean);wires.splice(i,0,r);if(!o)return 'Not a ring: breaking one cable cuts off a socket. L, N and E must each go out and come back to the supply.'}return S([],1).every(Boolean)?null:'Not all sockets are powered.'}},
+{n:'9. Safe isolation',d:'The light needs work. Isolate at the MCB, then prove it dead with the meter on the light’s L and N before touching anything.',s(){add('lamp',200,300);wires=[{a:'s.L',b:'c1.L',c:'brown',sz:2.5,pts:[]},{a:'s.N',b:'c1.N',c:'blue',sz:2.5,pts:[]},{a:'s.E',b:'c1.E',c:'gy',sz:2.5,pts:[]}]},t(){return iso.off&&iso.test?null:'Not done yet: '+(iso.off?'':'isolate at the MCB. ')+(iso.test?'':'prove dead with the meter (0 V) at the light.')}}];
+let done={};try{done=JSON.parse(localStorage.getItem('wbdone')||'{}')}catch(_){}
+CH.forEach((c,i)=>$('#ch').add(new Option(c.n+(done[i]?' ✓':''),i)));
+function load(i){iso={};hl=new Set();vb={x:0,y:0,w:400,h:640};setVB();mode=i;comps=[];wires=[];nid=1;pend=null;pendPts=[];mcb=true;tripped=false;CH[i].s();$('#res').innerHTML='';note=CH[i].d;update()}
+function tpos(k){const[i,t]=k.split('.');if(i=='s')return{x:{L:100,N:200,E:300}[t],y:94};const c=comps.find(c=>c.id==i);return{x:c.x+DEF[c.type].t[t],y:c.y+30}}
+function ortho(P,v){if(P.length==2&&P[0].x!=P[1].x&&P[0].y!=P[1].y&&v){const m=Math.round((P[0].y+P[1].y)/20)*10;P=[P[0],{x:P[0].x,y:m},{x:P[1].x,y:m},P[1]]}
+const o=[P[0]];for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if(a.x!=b.x&&a.y!=b.y)o.push(v&&i==P.length-1?{x:b.x,y:a.y}:{x:a.x,y:b.y});o.push(b)}
+return o.filter((p,i,r)=>!i||p.x!=r[i-1].x||p.y!=r[i-1].y)}
+function rp(a,r=8){let d=`M${a[0].x} ${a[0].y}`;for(let i=1;i<a.length-1;i++){const p=a[i-1],c=a[i],n=a[i+1],l1=Math.hypot(c.x-p.x,c.y-p.y),l2=Math.hypot(n.x-c.x,n.y-c.y),k1=Math.min(r,l1/2)/l1||0,k2=Math.min(r,l2/2)/l2||0;d+=`L${c.x+(p.x-c.x)*k1} ${c.y+(p.y-c.y)*k1}Q${c.x} ${c.y} ${c.x+(n.x-c.x)*k2} ${c.y+(n.y-c.y)*k2}`}const z=a[a.length-1];return d+`L${z.x} ${z.y}`}
+const wpath=w=>rp(ortho([tpos(w.a),...(w.pts||[]),tpos(w.b)],true));
+function calc(){const adj={},ad=(a,b)=>{(adj[a]=adj[a]||[]).push(b);(adj[b]=adj[b]||[]).push(a)};
+wires.forEach(w=>ad(w.a,w.b));
+comps.forEach(c=>{const i=c.id+'.';if(c.type=='jb')['J2','J3','J4'].forEach(t=>ad(i+'J1',i+t));if(c.type=='rose'){ad(i+'L',i+'L2');ad(i+'N',i+'N2')}if(c.type=='rsock'){ad(i+'L',i+'L2');ad(i+'N',i+'N2');ad(i+'E',i+'E2')}
+if(c.type=='sw1'&&c.sw)ad(i+'C',i+'1');if(c.type=='sw2')ad(i+'C',i+(c.sw?'2':'1'));
+if(c.type=='sw3'){ad(i+'P1',i+(c.sw?'Q2':'Q1'));ad(i+'P2',i+(c.sw?'Q1':'Q2'))}});
+const bfs=s=>{const z=new Set([s]),q=[s];while(q.length){const n=q.pop();(adj[n]||[]).forEach(m=>{if(!z.has(m)){z.add(m);q.push(m)}})}return z};
+const L=bfs('s.L'),N=bfs('s.N'),E=bfs('s.E'),on={};let W=0;
+comps.forEach(c=>{if(WT[c.type]||iS(c)){on[c.id]=L.has(c.id+'.L')&&N.has(c.id+'.N')&&(!iS(c)||c.plug);if(on[c.id])W+=WT[c.type]||3000}});
+let fault=false,fe=false;L.forEach(n=>{if(N.has(n))fault=true;if(E.has(n))fe=true});N.forEach(n=>{if(E.has(n))fe=true});
+return{L,N,E,on,fault,fe,W,amps:W/230,bfs}}
+function S(sws,plug){const sc=comps.filter(c=>c.type[0]=='s'&&c.type[1]=='w'),s0=comps.map(c=>[c.sw,c.plug]);
+sc.forEach((c,i)=>c.sw=sws[i]?1:0);comps.forEach(c=>{if(iS(c))c.plug=!!plug});
+const k=calc(),r=comps.filter(c=>WT[c.type]||iS(c)).map(c=>!!k.on[c.id]);comps.forEach((c,i)=>{c.sw=s0[i][0];c.plug=s0[i][1]});return r}
+function update(){const k=calc();if(mcb&&!tripped){if(k.fe&&!k.fault){tripped=true;mcb=false;who='RCD';note='⚡ RCD tripped – earth leakage. Fix it, then tap the RCD to reset.'}else if(k.fault){tripped=true;mcb=false;who='MCB';note='⚡ MCB tripped – short circuit between conductors. Fix the wiring, then tap the MCB to reset.'}else if(k.amps>IN){tripped=true;mcb=false;who='MCB';note=`⚡ MCB tripped – overload (${k.amps.toFixed(0)} A on a ${IN} A MCB). Unplug something and reset.`}}draw(k)}
+function draw(k){const pw=mcb&&!tripped,any=comps.some(c=>k.on[c.id]),mO=mcb||(tripped&&who=='RCD'),rO=!(tripped&&who=='RCD');
+let h=`<defs><pattern id="gr" x="-5" y="-5" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r=".8" style="fill:var(--gr)"/></pattern><radialGradient id="gl"><stop offset="0" stop-color="#ffe066" stop-opacity=".95"/><stop offset="1" stop-color="#ffe066" stop-opacity="0"/></radialGradient><radialGradient id="go"><stop offset="0" stop-color="#ff7a1a" stop-opacity=".9"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></radialGradient><filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-opacity=".35"/></filter></defs><rect x="-3000" y="-3000" width="6400" height="6400" fill="url(#gr)"/>`,tm='';
+const T=(key,x,y,lab,dk)=>{const rc={live:'#8b5a33',neutral:'#2f7fe0',earth:'#2e9e44',any:'#888'}[ROLE(key.split('.')[1])],cn=wires.some(w=>w.a==key||w.b==key);
+tm+=`<circle cx="${x}" cy="${y}" r="7.5" fill="${key==pend?'#ffd400':'#c9a24a'}" stroke="${rc}" stroke-width="2.5"/><path d="M${x-4} ${y-4}L${x+4} ${y+4}" stroke="#6b5420" stroke-width="1.5"/>${cn?`<circle cx="${x}" cy="${y}" r="2.2" fill="#6b5420"/>`:''}${hl.has(key)?`<circle cx="${x}" cy="${y}" r="13" fill="none" stroke="#ff3b3b" stroke-width="2.5"/>`:''}<text x="${x}" y="${y+18}" text-anchor="middle" style="fill:${dk?'#e8e8e8':'#333'}">${lab}</text><circle data-t="${key}" cx="${x}" cy="${y}" r="10" fill="transparent"/>`};
+h+=`<g data-c="s"><rect x="20" y="10" width="360" height="112" rx="12" fill="#2a2f37" stroke="#4a515c" stroke-width="2" filter="url(#sh)"/><text x="36" y="30" style="fill:#fff;font-weight:700;font-size:11px">Consumer unit · 230 V</text><text x="364" y="30" text-anchor="end" style="fill:${pw?'#7ddc8a':'#ff7b7b'};font-size:11px">${pw?`${k.amps.toFixed(1)} A · ${(k.W/1000).toFixed(2)} kW / ${IN} A`:'isolated'}</text></g>
+<g data-mcb="1"><rect x="34" y="40" width="50" height="46" rx="6" fill="#15181d" stroke="#555"/><rect x="42" y="${mO?44:62}" width="34" height="20" rx="4" fill="${mO?'#2e9e44':'#d33'}"/><text x="59" y="${mO?58:76}" text-anchor="middle" style="fill:#fff;font-size:8px">${mO?'ON':'OFF'}</text><text x="59" y="98" text-anchor="middle" style="fill:#aaa;font-size:8px">B${IN} MCB</text></g><g data-mcb="1"><rect x="96" y="40" width="50" height="46" rx="6" fill="#15181d" stroke="#555"/><rect x="104" y="${rO?44:62}" width="34" height="20" rx="4" fill="${rO?'#2e9e44':'#d33'}"/><text x="121" y="${rO?58:76}" text-anchor="middle" style="fill:#fff;font-size:8px">RCD 30mA</text></g>`;
+[['L',100,'L'],['N',200,'N'],['E',300,'E']].forEach(([t,x,l])=>T('s.'+t,x,94,l,1));
+comps.forEach(c=>{const d=DEF[c.type],on=pw&&k.on[c.id],hw=c.type=='rose'||c.type=='rsock'?60:40;
+h+=`<g data-c="${c.id}" transform="translate(${c.x} ${c.y})"><text y="-36" text-anchor="middle">${d.n}</text><rect x="${-hw}" y="-30" width="${hw*2}" height="84" rx="10" fill="#efece4" stroke="#b9b3a3" stroke-width="1.5" filter="url(#sh)"/>`;
+if(c.type=='lamp')h+=(on?`<circle cy="-8" r="38" fill="url(#gl)"/>`:'')+`<rect x="-6" y="-26" width="12" height="9" rx="2" fill="#888"/><circle cy="-6" r="14" fill="${on?'#ffe066':'#cfd3d8'}" stroke="#777"/>`;
+else if(iS(c))h+=(on?`<circle cy="-6" r="34" fill="url(#go)"/>`:'')+`<rect x="-26" y="-24" width="52" height="40" rx="6" fill="#fff" stroke="#999"/><rect x="-11" y="-14" width="5" height="9" rx="1" fill="#444"/><rect x="6" y="-14" width="5" height="9" rx="1" fill="#444"/><rect x="-2.5" y="1" width="5" height="9" rx="1" fill="#444"/>`+(c.plug?`<rect x="-20" y="-20" width="40" height="32" rx="6" fill="${on?'#e5601a':'#3a3d44'}"/><text y="-1" text-anchor="middle" style="fill:#fff;font-size:8px">KETTLE</text>`:'');
+else if(c.type=='fan')h+=`<circle cy="-6" r="20" fill="#e6e8ec" stroke="#888"/><g>${on?'<animateTransform attributeName="transform" type="rotate" from="0 0 -6" to="360 0 -6" dur=".4s" repeatCount="indefinite"/>':''}<path d="M0 -6L-5 -24Q0 -28 5 -24ZM0 -6L18 0Q18 6 12 8ZM0 -6L-14 12Q-19 8 -18 2Z" fill="#7a8190"/></g>`;else if(c.type=='heat')h+=`${on?'<circle cy="-6" r="34" fill="url(#go)"/>':''}<rect x="-24" y="-24" width="48" height="36" rx="6" fill="${on?'#e5601a':'#b9bdc6'}" stroke="#777"/><path d="M-14 -12q5 -8 10 0t10 0t10 0" stroke="#fff" fill="none" stroke-width="2.5"/>`;else if(c.type=='rose')h+=`<circle cy="-4" r="22" fill="#f6f3ea" stroke="#999"/><circle cy="-4" r="10" fill="#e3ded0" stroke="#aaa"/>`;else if(c.type=='jb')h+=`<rect x="-34" y="-14" width="68" height="28" rx="5" fill="#d9d4c6" stroke="#999"/>`;
+else h+=`<rect x="-14" y="-22" width="28" height="36" rx="5" fill="#fff" stroke="#999"/><rect x="-10" y="${c.sw?-19:-3}" width="20" height="16" rx="3" fill="${c.sw?'#e79a3b':'#8a8f98'}"/><text y="26" text-anchor="middle" style="fill:#444">${c.type=='sw1'?(c.sw?'ON':'OFF'):c.type=='sw2'?'pos '+(c.sw?2:1):(c.sw?'crossed':'straight')}</text>`;
+h+='</g>';Object.keys(d.t).forEach(t=>T(c.id+'.'+t,c.x+d.t[t],c.y+30,LB[t]||t,0))});
+wires.forEach((w,i)=>{const d=wpath(w),both=s=>s.has(w.a)&&s.has(w.b);
+if(pw&&any&&k.amps>RAT[w.sz||2.5]&&(both(k.L)||both(k.N)))h+=`<path d="${d}" fill="none" stroke="#ff2d2d" stroke-width="13" opacity=".6" stroke-linecap="round"/>`;if(pw&&both(k.L))h+=`<path d="${d}" fill="none" stroke="#ffb300" stroke-width="12" opacity=".4" stroke-linecap="round"/>`;
+h+=(hl.has('w'+i)?`<path d="${d}" fill="none" stroke="#ff3b3b" stroke-width="14" opacity=".7" stroke-linecap="round"/>`:'')+`<path d="${d}" fill="none" stroke="#000" stroke-width="7" opacity=".25" stroke-linecap="round" transform="translate(1 2)"/><path d="${d}" fill="none" stroke="${COL[w.c]}" stroke-width="${3+(w.sz||2.5)*.6}" stroke-linecap="round" stroke-linejoin="round"/>`;
+if(w.c=='gy')h+=`<path d="${d}" fill="none" stroke="#f1d800" stroke-width="${3+(w.sz||2.5)*.6}" stroke-dasharray="7 7"/>`;
+h+=`<path d="${d}" fill="none" stroke="#fff" stroke-width="1.2" opacity=".28" transform="translate(-1 -1)"/>`;
+if(pw&&any&&(both(k.L)||both(k.N)))h+=`<path class="flow" d="${d}" fill="none" stroke="${both(k.L)?'#fff2b0':'#b5e4ff'}" stroke-width="2.6" stroke-dasharray="2 10" stroke-linecap="round"/>`;
+h+=`<path data-w="${i}" d="${d}" fill="none" stroke="transparent" stroke-width="16"/>`});
+h+=tm;
+if(pend&&tool=='wire'){const a=ortho([tpos(pend),...pendPts,...(curs?[curs]:[])],false);h+=`<path d="${rp(a)}" fill="none" stroke="${COL[col]}" stroke-width="4" stroke-dasharray="6 5" stroke-linecap="round" opacity=".85"/>`+pendPts.map(z=>`<circle cx="${z.x}" cy="${z.y}" r="4" fill="${COL[col]}"/>`).join('')}
+wires.forEach((w,i)=>(w.pts||[]).forEach((z,j)=>h+=`<circle cx="${z.x}" cy="${z.y}" r="5" fill="#fff" fill-opacity=".9" stroke="${COL[w.c]}" stroke-width="2"/><circle data-p="${i}:${j}" cx="${z.x}" cy="${z.y}" r="13" fill="transparent"/>`));
+$('#note').textContent=note;sv.innerHTML=h}
+function meter(a,b){const k=calc(),pw=mcb&&!tripped,cont=k.bfs(a).has(b);let v=0;if(pw){const la=k.L.has(a),lb=k.L.has(b),na=k.N.has(a),nb=k.N.has(b);if((la&&nb)||(na&&lb)||(la&&k.E.has(b))||(k.E.has(a)&&lb))v=230}if(!pw&&v==0)iso.test=1;note=`Meter: ${cont?'continuity ✓ (≈0 Ω)':'no continuity (open circuit)'} · ${v} V${pw?'':' (supply isolated – dead test)'}`}
+function term(k){if(tool=='test'){if(!pend){pend=k}else{meter(pend,k);pend=null}update();return}if(tool!='wire')return;if(!pend){pend=k;pendPts=[]}else if(pend==k){pend=null;pendPts=[]}else{if(!wires.some(w=>(w.a==pend&&w.b==k)||(w.a==k&&w.b==pend)))wires.push({a:pend,b:k,c:col,sz,pts:pendPts});pend=null;pendPts=[]}update()}
+let vb={x:0,y:0,w:400,h:640};function setVB(){sv.setAttribute('viewBox',`${vb.x} ${vb.y} ${vb.w} ${vb.h}`)}function zoom(f){const w=Math.max(150,Math.min(1600,vb.w*f)),h=w*1.6;vb.x+=(vb.w-w)/2;vb.y+=(vb.h-h)/2;vb.w=w;vb.h=h;setVB()}
+const pt=e=>{const p=sv.createSVGPoint();p.x=e.clientX;p.y=e.clientY;return p.matrixTransform(sv.getScreenCTM().inverse())};
+const ptrs=new Map();let pinch=null;sv.addEventListener('pointerdown',e=>{hl=new Set();ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});try{sv.setPointerCapture(e.pointerId)}catch(_){}if(ptrs.size==2){const[a,b]=[...ptrs.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),w:vb.w};drag=null;return}const t=e.target.closest('[data-t]'),w=e.target.closest('[data-w]'),c=e.target.closest('[data-c]'),pp=e.target.closest('[data-p]');
+if(e.target.closest('[data-mcb]')){if(tripped){tripped=false;mcb=true;note='MCB reset.'}else{mcb=!mcb;if(!mcb)iso.off=1}update();return}
+if(pp){const[i,j]=pp.dataset.p.split(':').map(Number);if(tool=='del'){wires[i].pts.splice(j,1);update();return}sv.setPointerCapture(e.pointerId);const q=pt(e);drag={wp:wires[i].pts[j],m:1};return}
+if(t){term(t.dataset.t);return}
+if(w&&tool=='del'){wires.splice(+w.dataset.w,1);update();return}
+if(w&&tool=='wire'&&!pend){const wi=wires[+w.dataset.w],q=pt(e);wi.pts=wi.pts||[];const a=[tpos(wi.a),...wi.pts,tpos(wi.b)],ds=(p,A,B)=>{const dx=B.x-A.x,dy=B.y-A.y,u=Math.max(0,Math.min(1,((p.x-A.x)*dx+(p.y-A.y)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(p.x-A.x-u*dx,p.y-A.y-u*dy)};let bi=0,bd=1e9;for(let i=0;i<a.length-1;i++){const dd=ds(q,a[i],a[i+1]);if(dd<bd){bd=dd;bi=i}}const np={x:sn(q.x),y:sn(q.y)};wi.pts.splice(bi,0,np);sv.setPointerCapture(e.pointerId);drag={wp:np,m:1};update();return}
+if(pend&&!c&&tool=='wire'){const q=pt(e);pendPts.push({x:sn(q.x),y:sn(q.y)});update();return}
+if(c&&c.dataset.c!='s'){if(tool=='del'){const id=c.dataset.c;comps=comps.filter(x=>x.id!=id);wires=wires.filter(x=>!x.a.startsWith(id+'.')&&!x.b.startsWith(id+'.'));update();return}
+sv.setPointerCapture(e.pointerId);const q=pt(e),o=comps.find(x=>x.id==c.dataset.c);drag={o,dx:q.x-o.x,dy:q.y-o.y,sx:q.x,sy:q.y,m:0}}else if(!c){drag={pan:1,cx:e.clientX,cy:e.clientY,vx:vb.x,vy:vb.y,k:sv.getScreenCTM().a,m:1}}});
+sv.addEventListener('pointermove',e=>{if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pinch&&ptrs.size==2){const[a,b]=[...ptrs.values()];zoom(pinch.w*pinch.d/Math.hypot(a.x-b.x,a.y-b.y)/vb.w);return}if(drag&&drag.pan){vb.x=drag.vx-(e.clientX-drag.cx)/drag.k;vb.y=drag.vy-(e.clientY-drag.cy)/drag.k;setVB();return}const q=pt(e);if(pend){curs={x:sn(q.x),y:sn(q.y)};if(!drag){draw(calc());return}}if(!drag)return;
+if(drag.wp){drag.wp.x=sn(q.x);drag.wp.y=sn(q.y);update();return}
+if(Math.hypot(q.x-drag.sx,q.y-drag.sy)>6)drag.m=1;if(drag.m){drag.o.x=sn(q.x-drag.dx);drag.o.y=Math.max(170,sn(q.y-drag.dy));update()}});
+sv.addEventListener('pointerup',e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(drag&&!drag.m){const o=drag.o;if(o.type[0]=='s'&&o.type[1]=='w')o.sw=o.sw?0:1;if(iS(o))o.plug=!o.plug}drag=null;update()});
+$('#ch').onchange=e=>load(+e.target.value);
+$('#un').onclick=()=>{wires.pop();pend=null;pendPts=[];update()};
+$('#rst').onclick=()=>{wires=[];pend=null;pendPts=[];tripped=false;mcb=true;note='Wires cleared.';update()};
+$('#tw').onclick=()=>{$('#tm').className='b';pend=null;pendPts=[];tool='wire';$('#tw').className='b on';$('#td').className='b'};
+$('#td').onclick=()=>{$('#tm').className='b';tool='del';pend=null;pendPts=[];$('#td').className='b on';$('#tw').className='b';update()};
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{add(b.dataset.a);update()});
+Object.keys(COL).forEach(c=>{const b=document.createElement('button');b.className='c'+(c==col?' on':'');b.style.background=c=='gy'?'repeating-linear-gradient(45deg,#2e9e44 0 6px,#f1d800 6px 12px)':COL[c];b.onclick=()=>{col=c;document.querySelectorAll('.c').forEach(x=>x.classList.remove('on'));b.classList.add('on');update()};$('#cols').appendChild(b)});
+$('#chk').onclick=()=>{hl=new Set();const out=[];let ok=true;const bad=m=>{out.push('✗ '+m);ok=false};
+wires.forEach((w,wi)=>{let ra=ROLE(w.a.split('.')[1]),rb=ROLE(w.b.split('.')[1]);if(ra=='any')ra=rb;if(rb=='any')rb=ra;if(ra=='any')return;if(ra!=rb||!OK[ra].includes(w.c))hl.add('w'+wi);if(ra!=rb)bad(`A cable joins a ${ra} terminal to a ${rb} terminal.`);else if(!OK[ra].includes(w.c))bad(`A ${ra} conductor should be ${NEED[ra]}, not ${w.c=='gy'?'green/yellow':w.c}.`)});
+comps.filter(c=>c.type!='jb').forEach(c=>Object.keys(DEF[c.type].t).forEach(t=>{if(c.type=='rose'&&(t=='L2'||t=='N2'||t=='S'))return;if(!wires.some(w=>w.a==c.id+'.'+t||w.b==c.id+'.'+t))hl.add(c.id+'.'+t)&&0||bad(`${DEF[c.type].n}: ${LB[t]||t} terminal isn’t wired${t=='E'?' (earth/CPC missing!)':''}.`)}));
+const sm=wires.filter(w=>ROLE(w.a.split('.')[1])!='earth'&&RAT[w.sz||2.5]<IN);if(sm.length)bad(`${sm.length} cable(s) too small for a ${IN} A MCB (e.g. ${sm[0].sz||2.5} mm² = ${RAT[sm[0].sz||2.5]} A). Typical: 1.5 mm² lighting on 6 A, 2.5 mm² sockets on 16–20 A, 6 mm² on 32 A.`);if(calc().fault||calc().fe)bad('Conductors are shorted/crossed (L, N and E must stay separate).');
+if(ok){const r=CH[mode].t();if(r)bad(r)}
+if(ok){out.push('✓ All good – correct colours, earthing and operation. Nice work!');if(mode){done[mode]=1;try{localStorage.setItem('wbdone',JSON.stringify(done))}catch(_){}$('#ch').options[mode].text=CH[mode].n+' ✓'}}
+update();$('#res').innerHTML=out.map(x=>`<div style="color:${x[0]=='✓'?'#2e9e44':'#e04545'}">${x}</div>`).join('')};
+[1,1.5,2.5,4,6].forEach(v=>{const b=document.createElement('button');b.className='b'+(v==sz?' on':'');b.textContent=v;b.onclick=()=>{sz=v;document.querySelectorAll('#szs .b').forEach(x=>x.classList.remove('on'));b.classList.add('on')};$('#szs').appendChild(b)});
+$('#in').onclick=()=>{IN=IN==6?16:IN==16?32:6;$('#in').textContent='MCB '+IN+' A';update()};
+$('#sa').onclick=()=>{try{localStorage.setItem('wb1',JSON.stringify({comps,wires,nid,mode,IN}));note='Board saved.'}catch(e){note='Could not save here.'}update()};
+$('#lo').onclick=()=>{try{const d=JSON.parse(localStorage.getItem('wb1'));if(!d)throw 0;comps=d.comps;wires=d.wires;nid=d.nid;mode=d.mode;IN=d.IN||16;$('#ch').value=mode;$('#in').textContent='MCB '+IN+' A';tripped=false;mcb=true;note='Board loaded.'}catch(e){note='Nothing saved yet.'}update()};
+$('#tm').onclick=()=>{tool='test';pend=null;pendPts=[];$('#tm').className='b on';$('#tw').className='b';$('#td').className='b';note='Meter: tap two terminals to test continuity and voltage.';update()};
+$('#zi').onclick=()=>zoom(.8);$('#zo').onclick=()=>zoom(1.25);$('#hm').onclick=()=>{vb={x:0,y:0,w:400,h:640};setVB()};
+sv.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.1:.9)},{passive:false});sv.addEventListener('pointercancel',e=>{ptrs.delete(e.pointerId);pinch=null;drag=null});
+const CC={r:'brown',b:'blue',g:'gy',y:'grey',k:'black'},SOL={1:['s.L>c2.C r','c2.1>c1.L r','s.N>c1.N b','s.E>c1.E g'],2:['s.L>c1.C r','c1.1>c2.1 y','c1.2>c2.2 k','c2.C>c3.L r','s.N>c3.N b','s.E>c3.E g'],3:['s.L>c1.L r','s.N>c1.N b','s.E>c1.E g'],4:['s.L>c1.C r','c1.1>c2.L r','c1.1>c3.L r','s.N>c2.N b','c2.N>c3.N b','s.E>c2.E g','c2.E>c3.E g'],5:['s.L>c1.C r','c1.1>c2.P1 y','c1.2>c2.P2 k','c2.Q1>c3.1 y','c2.Q2>c3.2 k','c3.C>c4.L r','s.N>c4.N b','s.E>c4.E g'],6:['s.L>c1.L r','s.L>c2.L r','s.N>c1.N b','s.N>c2.N b','s.E>c1.E g','s.E>c2.E g'],7:['s.L>c1.L r','s.N>c1.N b','s.E>c1.E g','c1.L2>c2.C r','c2.1>c1.S r','c1.S>c3.L r','c1.N2>c3.N b','c1.E>c3.E g'],8:['s.L>c1.L r','c1.L2>c2.L r','c2.L2>c3.L r','c3.L2>s.L r','s.N>c1.N b','c1.N2>c2.N b','c2.N2>c3.N b','c3.N2>s.N b','s.E>c1.E g','c1.E2>c2.E g','c2.E2>c3.E g','c3.E2>s.E g']};
+$('#sol').onclick=()=>{const s=SOL[mode];if(!s){note='No ready-made solution for this one.';update();return}wires=s.map(x=>{const[p,c]=x.split(' '),[a,b]=p.split('>');return{a,b,c:CC[c],sz:2.5,pts:[]}}).filter(w=>[w.a,w.b].every(k=>k[0]=='s'||comps.some(c=>c.id==k.split('.')[0])));tripped=false;mcb=true;note='Solution shown. Study it, then Clear and rebuild it yourself.';update()};
+load(1);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
